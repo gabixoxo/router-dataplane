@@ -1,0 +1,263 @@
+# Software Router Implementation in C
+
+## 1. Introduction
+
+This project implements a simplified software router in C that operates
+at Layer 2 (Ethernet) and Layer 3 (IPv4) of the OSI model. The router
+processes raw Ethernet frames, performs routing decisions using Longest
+Prefix Match (LPM), resolves next-hop addresses dynamically via ARP, and
+generates ICMP control messages when required.
+
+The objective of the implementation is to simulate the core data-plane
+functionality of a real router while manually handling packet parsing,
+header construction, checksum computation, and forwarding logic.
+
+------------------------------------------------------------------------
+
+## 2. Functional Scope
+
+The router supports the following functionality:
+
+-   Ethernet frame parsing
+-   IPv4 header validation and forwarding
+-   Longest Prefix Match using a binary trie
+-   Dynamic ARP resolution (request and reply handling)
+-   Packet buffering during ARP resolution
+-   ICMP message generation:
+    -   Echo Reply
+    -   Time Exceeded
+    -   Destination Unreachable
+
+The implementation focuses exclusively on IPv4 and does not support
+fragmentation or advanced routing features.
+
+------------------------------------------------------------------------
+
+## 3. System Architecture
+
+### 3.1 Packet Processing Pipeline
+
+The router continuously listens for frames on all interfaces and
+processes packets using the following pipeline:
+
+Receive frame\
+→ Parse Ethernet header\
+→ Determine protocol (IPv4 or ARP)\
+→ Apply protocol-specific logic\
+→ Forward packet or generate control response
+
+This design mirrors real router data-plane behavior.
+
+------------------------------------------------------------------------
+
+## 4. Routing Table and Longest Prefix Match
+
+### 4.1 Motivation
+
+Efficient route lookup is critical in routing systems. A naive linear
+search through the routing table has O(N) complexity. To improve
+performance, this project uses a binary trie structure that ensures
+O(32) lookup time for IPv4 addresses.
+
+### 4.2 Trie Data Structure
+
+Each node in the trie contains:
+
+-   Pointer to a routing table entry (if prefix ends at that node)
+-   Pointer to child corresponding to bit 0
+-   Pointer to child corresponding to bit 1
+
+The trie depth corresponds to prefix length.
+
+### 4.3 Trie Construction
+
+During initialization:
+
+1.  The routing table is read from file.
+2.  Each route is inserted bit-by-bit into the trie.
+3.  Traversal begins from the most significant bit.
+4.  Traversal stops when mask bits are no longer active.
+5.  The route is stored at the corresponding node.
+
+This encodes prefix length directly into trie depth.
+
+### 4.4 Route Lookup Algorithm
+
+When forwarding an IPv4 packet:
+
+1.  Start at trie root.
+2.  Traverse according to destination IP bits.
+3.  Store the last valid route encountered.
+4.  Return the longest matching route.
+
+Lookup time is constant and independent of routing table size.
+
+------------------------------------------------------------------------
+
+## 5. IPv4 Packet Processing
+
+When EtherType is 0x0800:
+
+### 5.1 Header Validation
+
+-   Extract IPv4 header.
+-   Recompute checksum.
+-   Drop packet if checksum is invalid.
+
+### 5.2 Local Delivery Check
+
+If destination IP matches one of the router's interfaces:
+
+-   If protocol is ICMP and type is Echo Request:
+    -   Generate Echo Reply.
+-   Otherwise:
+    -   Drop packet.
+
+### 5.3 TTL Handling
+
+If TTL is less than or equal to 1:
+
+-   Generate ICMP Time Exceeded (Type 11, Code 0).
+-   Drop packet.
+
+### 5.4 Route Determination
+
+If no matching route exists:
+
+-   Generate ICMP Destination Unreachable (Type 3, Code 0).
+
+If route exists:
+
+1.  Decrement TTL.
+2.  Recalculate checksum.
+3.  Determine next-hop IP.
+4.  Check ARP table.
+
+------------------------------------------------------------------------
+
+## 6. ARP Mechanism
+
+### 6.1 ARP Request Handling
+
+When an ARP request is received:
+
+-   Check whether target IP matches a router interface.
+-   If match:
+    -   Build ARP reply.
+    -   Send response to requester.
+
+### 6.2 ARP Reply Handling
+
+When an ARP reply is received:
+
+1.  Insert IP--MAC mapping into ARP table.
+2.  Search packet queue for packets waiting on that IP.
+3.  Update Ethernet headers.
+4.  Forward packets.
+
+### 6.3 Packet Queue
+
+Packets awaiting ARP resolution are temporarily stored. Each stored
+entry contains:
+
+-   Packet buffer
+-   Packet length
+-   Output interface
+-   Next-hop IP
+
+Once the MAC address is resolved, queued packets are transmitted.
+
+------------------------------------------------------------------------
+
+## 7. ICMP Implementation
+
+### 7.1 Echo Reply
+
+Triggered when:
+
+-   Packet is addressed to router
+-   Protocol is ICMP
+-   Type is Echo Request
+
+Procedure:
+
+1.  Build new Ethernet header.
+2.  Build new IP header.
+3.  Copy ICMP payload.
+4.  Set type to Echo Reply.
+5.  Recompute checksum.
+6.  Send packet.
+
+### 7.2 Time Exceeded
+
+Triggered when TTL expires.
+
+Payload contains:
+
+-   Original IP header
+-   First 8 bytes of original payload
+
+### 7.3 Destination Unreachable
+
+Triggered when no route exists.
+
+Payload format identical to Time Exceeded.
+
+------------------------------------------------------------------------
+
+## 8. Header Construction Utilities
+
+Dedicated functions are used to construct protocol headers:
+
+-   Ethernet header builder
+-   IPv4 header builder
+-   ARP header builder
+-   ICMP packet constructor
+
+These functions ensure separation of concerns and maintain code
+modularity.
+
+------------------------------------------------------------------------
+
+## 9. Memory Management
+
+Dynamic allocation is used for:
+
+-   Routing table
+-   ARP table
+-   Trie nodes
+-   Packet queue entries
+
+All allocations are validated. Memory is managed carefully to avoid
+leaks during packet processing.
+
+------------------------------------------------------------------------
+
+## 10. Protocol Support Summary
+
+The router supports:
+
+-   Ethernet
+-   IPv4
+-   ARP
+-   ICMP
+
+No support is provided for IPv6, TCP processing, fragmentation, or
+routing protocols.
+
+------------------------------------------------------------------------
+
+## 11. Educational Value
+
+This implementation demonstrates:
+
+-   Low-level packet manipulation
+-   Network byte-order handling
+-   Bitwise routing logic
+-   Longest Prefix Match optimization
+-   ARP resolution workflow
+-   ICMP error generation standards
+-   Integration of Layer 2 and Layer 3 logic
+
+The project reflects fundamental router behavior in a simplified,
+educational environment.
